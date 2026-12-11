@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Toyota Mark II JZX100 — Ночной Дрифт</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; touch-action: none; }
+  html, body { background: #07090e; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; width: 100%; height: 100%; }
+  #game-wrap { position: fixed; inset: 0; width: 100%; height: 100%; background: #070b14; }
+  svg { width: 100%; height: 100%; display: block; }
+  .hud { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; pointer-events: none; gap: 8px; flex-wrap: wrap; z-index: 10; }
+  .panel { background: rgba(12, 16, 26, 0.85); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 10px; padding: 6px 10px; pointer-events: auto; }
+  .stat-row { display: flex; gap: 12px; align-items: center; font-size: 13px; font-weight: 700; }
+  .accent { color: #38bdf8; }
+  .gold { color: #fbbf24; }
+  .danger { color: #f87171; }
+  .btn-group { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 5px; }
+  button { background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 11px; font-weight: 600; cursor: pointer; }
+  button.active { background: #0284c7; border-color: #38bdf8; }
+  button:active { transform: scale(0.96); }
+  #drawer { position: absolute; top: 96px; right: 10px; width: 235px; max-height: 55vh; overflow-y: auto; display: none; flex-direction: column; gap: 8px; z-index: 20; touch-action: pan-y; }
+  #drawer.open { display: flex; }
+  .ctrl-item { display: flex; flex-direction: column; font-size: 11px; gap: 3px; }
+  input[type=range] { width: 100%; accent-color: #38bdf8; touch-action: pan-x; }
+  .controls { position: absolute; bottom: 16px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none; z-index: 10; }
+  .pad { display: flex; gap: 8px; pointer-events: auto; }
+  .ctrl-btn { width: 58px; height: 58px; border-radius: 14px; background: rgba(15, 23, 42, 0.88); border: 2px solid rgba(56, 189, 248, 0.5); color: #fff; font-size: 18px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+  .ctrl-btn.pressed { background: rgba(2, 132, 199, 0.9); border-color: #7dd3fc; }
+  .ctrl-btn.handbrake { width: 66px; border-color: rgba(248, 113, 113, 0.7); font-size: 11px; }
+  .ctrl-btn.handbrake.pressed { background: rgba(220, 38, 38, 0.9); }
+  #crash-banner { position: absolute; inset: 0; background: rgba(10, 5, 5, 0.78); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; z-index: 30; text-align: center; padding: 20px; }
+  #crash-banner.show { display: flex; }
+  .records-list { font-size: 11px; color: #cbd5e1; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div id="game-wrap">
+  <svg id="scene" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <radialGradient id="headlight" cx="50%" cy="100%" r="90%">
+        <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.65"/>
+        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="fireGrad" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#fef08a"/>
+        <stop offset="50%" stop-color="#f97316"/>
+        <stop offset="100%" stop-color="#dc2626" stop-opacity="0"/>
+      </radialGradient>
+      <filter id="glow">
+        <feGaussianBlur stdDeviation="3.5" result="coloredBlur"/>
+        <feMerge><feMergeNode in="coloredBlur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    </defs>
+
+    <rect width="800" height="600" fill="#070b14"/>
+    <g id="world-layer"></g>
+    <g id="interior-layer" style="display:none"></g>
+  </svg>
+
+  <div class="hud">
+    <div class="panel">
+      <div class="stat-row">
+        <span><span id="spd-val" class="accent">0</span> км/ч</span>
+        <span>Угол: <span id="ang-val" class="accent">0°</span></span>
+        <span>Очки: <span id="score-val" class="gold">0</span> <small id="combo-val" class="accent">x1</small></span>
+      </div>
+      <div class="btn-group">
+        <button id="btn-cam">Камера: Сверху</button>
+        <button id="btn-track">Трасса: Ванган</button>
+        <button id="btn-weather">Погода: Ясно</button>
+        <button id="btn-poles" class="active">Столбы: ВКЛ</button>
+        <button id="btn-cop">Полиция: ВЫКЛ</button>
+        <button id="btn-sound">Звук: ВЫКЛ</button>
+        <button id="btn-tune">Тюнинг / Рекорды</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="drawer" class="panel">
+    <div class="ctrl-item">
+      <span>Цвет кузова Mark II:</span>
+      <div class="btn-group" id="color-btns">
+        <button data-c="#f8fafc" class="active">Белый</button>
+        <button data-c="#1e293b">Чёрный</button>
+        <button data-c="#059669">Зелёный</button>
+        <button data-c="#dc2626">Красный</button>
+        <button data-c="#2563eb">Синий</button>
+      </div>
+    </div>
+    <div class="ctrl-item">
+      <span>Мощность 1JZ-GTE: <b id="lbl-pwr">420</b> л.с.</span>
+      <input type="range" id="rng-pwr" min="280" max="850" value="420">
+    </div>
+    <div class="ctrl-item">
+      <span>Выворот колёс: <b id="lbl-lock">55</b>°</span>
+      <input type="range" id="rng-lock" min="35" max="75" value="55">
+    </div>
+    <div class="ctrl-item">
+      <span>Жёсткость подвески: <b id="lbl-susp">70</b>%</span>
+      <input type="range" id="rng-susp" min="20" max="100" value="70">
+    </div>
+    <div class="ctrl-item">
+      <span>Плотность трафика: <b id="lbl-traf">2</b></span>
+      <input type="range" id="rng-traf" min="0" max="5" value="2">
+    </div>
+    <div class="ctrl-item">
+      <span>Неон днища:</span>
+      <div class="btn-group" id="neon-btns">
+        <button data-n="none" class="active">Нет</button>
+        <button data-n="#38bdf8">Голубой</button>
+        <button data-n="#a855f7">Фиолетовый</button>
+        <button data-n="#22c55e">Зелёный</button>
+      </div>
+    </div>
+    <div class="ctrl-item">
+      <span>Рекорды сессии:</span>
+      <div id="records-box" class="records-list">Пока нет заездов</div>
+    </div>
+  </div>
+
+  <div id="crash-banner">
+    <h2 class="danger" style="font-size:24px;">СТОЛКНОВЕНИЕ!</h2>
+    <p id="crash-reason" style="font-size:14px;color:#e2e8f0;">Mark II JZX100 разбит.</p>
+    <p style="font-size:16px;">Итог серии: <b id="final-score" class="gold">0</b> очков</p>
+    <button id="btn-repair" style="padding:10px 18px;font-size:14px;background:#0284c7;">Восстановить Mark II</button>
+  </div>
+
+  <div class="controls">
+    <div class="pad">
+      <div class="ctrl-btn" id="touch-left">◀</div>
+      <div class="ctrl-btn" id="touch-right">▶</div>
+    </div>
+    <div class="pad">
+      <div class="ctrl-btn handbrake" id="touch-hb">РУЧНИК</div>
+      <div class="ctrl-btn" id="touch-brake">▼</div>
+      <div class="ctrl-btn" id="touch-gas">▲</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  try {
+    if (window.Telegram && window.Telegram.WebApp) {
+      window.Telegram.WebApp.ready();
+      window.Telegram.WebApp.expand();
+    }
+  } catch (e) {}
+
+  var world = document.getElementById('world-layer');
+  var interior = document.getElementById('interior-layer');
+
+  var cams = ['Сверху', 'Сзади', 'Сбоку', 'Салон'];
+  var tracks = ['Ванган', 'Тоге'];
+
+  var state = {
+    camIdx: 0,
+    trackIdx: 0,
+    rain: false,
+    poles: true,
+    police: false,
+    sound: false,
+    bodyColor: '#f8fafc',
+    neonColor: 'none',
+    power: 420,
+    maxLock: 55,
+    suspension: 70,
+    trafficDensity: 2,
+    x: 0,
+    speed: 0,
+    heading: 0,
+    driftAngle: 0,
+    steer: 0,
+    wheelSpin: 0,
+    crashed: false,
+    backfire: 0,
+    prevGas: false,
+    score: 0,
+    currentComboScore: 0,
+    multiplier: 1,
+    records: [],
+    roadOffset: 0,
+    roadCurve: 0,
+    roadPhase: 0,
+    traffic: [],
+    particles: [],
+    sparks: [],
+    puddles: [],
+    raindrops: [],
+    copY: 510,
+    copX: -45,
+    sirenPhase: 0
+  };
+
+  for (var i = 0; i < 45; i++) {
+    state.raindrops.push({ x: Math.random() * 800, y: Math.random() * 600, l: 12 + Math.random() * 14 });
+  }
+
+  var keys = { left: false, right: false, gas: false, brake: false, hb: false };
+
+  var audioCtx = null, engineOsc = null, engineGain = null, tireGain = null;
+  function initAudio() {
+    if (audioCtx) return;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+    engineOsc = audioCtx.createOscillator();
+    engineGain = audioCtx.createGain();
+    engineOsc.type = 'sawtooth';
+    engineOsc.frequency.value = 55;
+    engineGain.gain.value = 0;
+    engineOsc.connect(engineGain);
+    engineGain.connect(audioCtx.destination);
+    engineOsc.start();
+
+    var bufSize = audioCtx.sampleRate;
+    var buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+    var data = buf.getChannelData(0);
+    for (var j = 0; j < bufSize; j++) data[j] = Math.random() * 2 - 1;
+    var noise = audioCtx.createBufferSource();
+    noise.buffer = buf;
+    noise.loop = true;
+    var filter = audioCtx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1100;
+    tireGain = audioCtx.createGain();
+    tireGain.gain.value = 0;
+    noise.connect(filter);
+    filter.connect(tireGain);
+    tireGain.connect(audioCtx.destination);
+    noise.start();
+  }
+
+  function playPopSound(freq, dur, vol) {
+    if (!state.sound || !audioCtx) return;
+    var osc = audioCtx.createOscillator();
+    var g = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(28, audioCtx.currentTime + dur);
+    g.gain.setValueAtTime(vol, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    osc.connect(g);
+    g.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + dur);
+  }
+
+  window.addEventListener('keydown', function(e) {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+    if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.gas = true;
+    if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.brake = true;
+    if (e.code === 'Space') { keys.hb = true; e.preventDefault(); }
+  });
+  window.addEventListener('keyup', function(e) {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+    if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.gas = false;
+    if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.brake = false;
+    if (e.code === 'Space') keys.hb = false;
+  });
+
+  function bindTouch(id, key) {
+    var el = document.getElementById(id);
+    var on = function(e) { e.preventDefault(); keys[key] = true; el.classList.add('pressed'); };
+    var off = function(e) { e.preventDefault(); keys[key] = false; el.classList.remove('pressed'); };
+    el.addEventListener('touchstart', on, { passive: false });
+    el.addEventListener('mousedown', on);
+    el.addEventListener('touchend', off, { passive: false });
+    el.addEventListener('touchcancel', off, { passive: false });
+    el.addEventListener('mouseup', off);
+    el.addEventListener('mouseleave', off);
+  }
+  bindTouch('touch-left', 'left');
+  bindTouch('touch-right', 'right');
+  bindTouch('touch-gas', 'gas');
+  bindTouch('touch-brake', 'brake');
+  bindTouch('touch-hb', 'hb');
+
+  document.getElementById('btn-cam').onclick = function(e) {
+    state.camIdx = (state.camIdx + 1) % cams.length;
+    e.target.textContent = 'Камера: ' + cams[state.camIdx];
+  };
+  document.getElementById('btn-track').onclick = function(e) {
+    state.trackIdx = (state.trackIdx + 1) % tracks.length;
+    e.target.textContent = 'Трасса: ' + tracks[state.trackIdx];
+  };
+  document.getElementById('btn-weather').onclick = function(e) {
+    state.rain = !state.rain;
+    e.target.textContent = 'Погода: ' + (state.rain ? 'Дождь' : 'Ясно');
+    e.target.classList.toggle('active', state.rain);
+  };
+  document.getElementById('btn-poles').onclick = function(e) {
+    state.poles = !state.poles;
+    e.target.textContent = 'Столбы: ' + (state.poles ? 'ВКЛ' : 'ВЫКЛ');
+    e.target.classList.toggle('active', state.poles);
+  };
+  document.getElementById('btn-cop').onclick = function(e) {
+    state.police = !state.police;
+    e.target.textContent = 'Полиция: ' + (state.police ? 'ВКЛ' : 'ВЫКЛ');
+    e.target.classList.toggle('active', state.police);
+  };
+  document.getElementById('btn-sound').onclick = function(e) {
+    state.sound = !state.sound;
+    if (state.sound) initAudio();
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    e.target.textContent = 'Звук: ' + (state.sound ? 'ВКЛ' : 'ВЫКЛ');
+    e.target.classList.toggle('active', state.sound);
+  };
+  document.getElementById('btn-tune').onclick = function() {
+    document.getElementById('drawer').classList.toggle('open');
+  };
+
+  document.querySelectorAll('#color-btns button').forEach(function(b) {
+    b.onclick = function() {
+      document.querySelectorAll('#color-btns button').forEach(function(x) { x.classList.remove('active'); });
+      b.classList.add('active');
+      state.bodyColor = b.getAttribute('data-c');
+    };
+  });
+  document.querySelectorAll('#neon-btns button').forEach(function(b) {
+    b.onclick = function() {
+      document.querySelectorAll('#neon-btns button').forEach(function(x) { x.classList.remove('active'); });
+      b.classList.add('active');
+      state.neonColor = b.getAttribute('data-n');
+    };
+  });
+
+  document.getElementById('rng-pwr').oninput = function(e) { state.power = +e.target.value; document.getElementById('lbl-pwr').textContent = state.power; };
+  document.getElementById('rng-lock').oninput = function(e) { state.maxLock = +e.target.value; document.getElementById('lbl-lock').textContent = state.maxLock; };
+  document.getElementById('rng-susp').oninput = function(e) { state.suspension = +e.target.value; document.getElementById('lbl-susp').textContent = state.suspension; };
+  document.getElementById('rng-traf').oninput = function(e) { state.trafficDensity = +e.target.value; document.getElementById('lbl-traf').textContent = state.trafficDensity; };
+
+  function recordScore(pts) {
+    if (pts <= 50) return;
+    state.records.push(Math.round(pts));
+    state.records.sort(function(a, b) { return b - a; });
+    state.records = state.records.slice(0, 5);
+    document.getElementById('records-box').innerHTML = state.records.map(function(r, idx) { return (idx + 1) + '. <b>' + r + '</b> очков'; }).join('<br>');
+  }
+
+  function triggerCrash(reason) {
+    if (state.crashed) return;
+    state.crashed = true;
+    playPopSound(75, 0.45, 0.5);
+    var total = Math.round(state.score + state.currentComboScore * state.multiplier);
+    recordScore(total);
+    document.getElementById('crash-reason').textContent = reason;
+    document.getElementById('final-score').textContent = total;
+    document.getElementById('crash-banner').classList.add('show');
+    for (var k = 0; k < 26; k++) {
+      state.sparks.push({ x: 400 + state.x, y: 420, vx: (Math.random() - 0.5) * 14, vy: (Math.random() - 0.5) * 14, life: 1 });
+    }
+    state.puddles.push({ x: state.x, y: 420, r: 28 + Math.random() * 14 });
+  }
+
+  document.getElementById('btn-repair').onclick = function() {
+    state.crashed = false;
+    state.x = 0;
+    state.speed = 0;
+    state.heading = 0;
+    state.driftAngle = 0;
+    state.score = 0;
+    state.currentComboScore = 0;
+    state.multiplier = 1;
+    state.traffic = [];
+    state.puddles = [];
+    document.getElementById('crash-banner').classList.remove('show');
+  };
+
+  function update(dt) {
+    var maxSpeed = 240 + (state.power - 280) * 0.22;
+    var grip = (state.rain ? 0.65 : 1.0) * (0.7 + state.suspension / 250);
+
+    if (!state.crashed) {
+      if (state.prevGas && !keys.gas && state.speed > 70) {
+        state.backfire = 0.22;
+        playPopSound(160, 0.14, 0.35);
+      }
+      state.prevGas = keys.gas;
+      if (state.backfire > 0) state.backfire = Math.max(0, state.backfire - dt);
+
+      if (keys.gas) {
+        state.speed += (55 + state.power * 0.08) * dt;
+      } else {
+        state.speed -= 28 * dt;
+      }
+      if (keys.brake) state.speed -= 130 * dt;
+      if (keys.hb) state.speed -= 45 * dt;
+      state.speed = Math.max(0, Math.min(maxSpeed, state.speed));
+
+      var steerTarget = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+      state.steer += (steerTarget - state.steer) * 10 * dt;
+
+      var lockFactor = state.maxLock / 55;
+      if (state.speed > 10) {
+        state.heading += state.steer * 1.9 * lockFactor * dt;
+        var targetDrift = (keys.hb || (Math.abs(state.steer) > 0.4 && state.speed > 95))
+          ? state.steer * (keys.hb ? 52 : 36) * lockFactor / grip
+          : 0;
+        state.driftAngle += (targetDrift - state.driftAngle) * 5.5 * dt;
+      } else {
+        state.driftAngle *= 0.85;
+      }
+
+      state.roadPhase += state.speed * dt * (state.trackIdx === 1 ? 0.012 : 0.003);
+      state.roadCurve = Math.sin(state.roadPhase) * (state.trackIdx === 1 ? 110 : 28);
+
+      var lateralVel = Math.sin((state.heading + state.driftAngle * 0.35) * Math.PI / 180) * state.speed * 1.65;
+      state.x += (lateralVel - state.roadCurve * (state.speed / 180)) * dt;
+      state.heading *= 0.94;
+
+      var absDrift = Math.abs(state.driftAngle);
+      if (absDrift > 12 && state.speed > 60) {
+        state.currentComboScore += (absDrift * state.speed * 0.018) * dt;
+        state.multiplier = Math.min(5, 1 + Math.floor(state.currentComboScore / 300));
+        if (Math.random() < 0.75) {
+          state.particles.push({ x: 400 + state.x + (Math.random() - 0.5) * 24, y: 445, r: 8 + Math.random() * 8, a: 0.55 });
+        }
+      } else if (state.currentComboScore > 0) {
+        state.score += Math.round(state.currentComboScore * state.multiplier);
+        state.currentComboScore = 0;
+        state.multiplier = 1;
+      }
+
+      var roadHalf = state.trackIdx === 1 ? 145 : 185;
+      if (Math.abs(state.x) > roadHalf) {
+        if (state.poles && (absDrift > 38 || state.speed > 235)) {
+          triggerCrash('Удар о придорожный столб на высокой скорости и угле!');
+        } else {
+          state.x = (state.x > 0 ? 1 : -1) * roadHalf;
+          state.speed *= 0.92;
+          state.sparks.push({ x: 400 + state.x, y: 420, vx: (state.x > 0 ? -5 : 5), vy: 3, life: 0.6 });
+        }
+      }
+
+      var lanes = [-105, -35, 35, 105];
+      var colors = ['#64748b', '#94a3b8', '#475569', '#eab308', '#3b82f6'];
+      while (state.traffic.length < state.trafficDensity) {
+        state.traffic.push({
+          x: lanes[Math.floor(Math.random() * lanes.length)],
+          y: -120 - Math.random() * 500,
+          spd: 85 + Math.random() * 45,
+          color: colors[Math.floor(Math.random() * colors.length)]
+        });
+      }
+      if (state.traffic.length > state.trafficDensity) state.traffic.length = state.trafficDensity;
+
+      for (var t = 0; t < state.traffic.length; t++) {
+        var car = state.traffic[t];
+        car.y += (state.speed - car.spd) * 2.2 * dt;
+        if (car.y > 720) {
+          car.y = -140 - Math.random() * 250;
+          car.x = lanes[Math.floor(Math.random() * lanes.length)];
+        }
+        if (Math.abs(car.y - 420) < 48 && Math.abs(car.x - state.x) < 58 && Math.abs(car.x - state.x) >= 34 && state.speed > 110) {
+          state.currentComboScore += 120 * dt;
+        }
+        if (Math.abs(car.y - 420) < 46 && Math.abs(car.x - state.x) < 32) {
+          triggerCrash('Столкновение с попутным автомобилем!');
+        }
+      }
+
+      if (state.police) {
+        state.sirenPhase += dt * 8;
+        var targetCopY = state.speed > 160 ? 520 : 495;
+        state.copY += (targetCopY - state.copY) * 2 * dt;
+        state.copX += (state.x - state.copX) * 2.5 * dt;
+      }
+
+      state.roadOffset = (state.roadOffset + state.speed * 3.2 * dt) % 120;
+      state.wheelSpin += state.speed * dt;
+    }
+
+    state.particles = state.particles.filter(function(p) {
+      p.y += 140 * dt; p.r += 16 * dt; p.a -= 0.7 * dt;
+      return p.a > 0;
+    });
+    state.sparks = state.sparks.filter(function(s) {
+      s.x += s.vx; s.y += s.vy; s.life -= 1.8 * dt;
+      return s.life > 0;
+    });
+
+    if (state.sound && audioCtx) {
+      engineOsc.frequency.setTargetAtTime(48 + state.speed * 0.75 + Math.abs(state.driftAngle) * 0.9, audioCtx.currentTime, 0.05);
+      engineGain.gain.setTargetAtTime(state.crashed ? 0 : 0.07 + (keys.gas ? 0.06 : 0), audioCtx.currentTime, 0.05);
+      var squeal = (!state.crashed && Math.abs(state.driftAngle) > 15 && state.speed > 55) ? Math.min(0.14, Math.abs(state.driftAngle) * 0.0025) : 0;
+      tireGain.gain.setTargetAtTime(squeal, audioCtx.currentTime, 0.05);
+    } else if (audioCtx && engineGain) {
+      engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+      tireGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+    }
+
+    document.getElementById('spd-val').textContent = Math.round(state.speed);
+    document.getElementById('ang-val').textContent = Math.round(state.driftAngle) + '°';
+    document.getElementById('score-val').textContent = Math.round(state.score + state.currentComboScore * state.multiplier);
+    document.getElementById('combo-val').textContent = 'x' + state.multiplier;
+  }
+
+  function render() {
+    var cam = cams[state.camIdx];
+    var roadHalf = state.trackIdx === 1 ? 155 : 195;
+    var roadColor = state.rain ? '#111827' : '#181e2c';
+    var sirenRed = state.police && Math.sin(state.sirenPhase) > 0;
+    var sirenBlue = state.police && Math.sin(state.sirenPhase) <= 0;
+
+    if (cam === 'Салон') {
+      world.style.display = 'none';
+      interior.style.display = 'inline';
+      var roadShift = -state.x * 0.9 - state.roadCurve * 0.6;
+      var wheelRot = state.steer * 140 - state.driftAngle * 1.4;
+      var hbPull = keys.hb ? -28 : 0;
+      var spAng = (state.speed / 350) * 4 - 2;
+      var drAng = (Math.abs(state.driftAngle) / 60) * 3 - 1.5;
+
+      var html = '<rect width="800" height="340" fill="#050811"/>';
+      html += '<polygon points="' + (320 + roadShift * 0.3) + ',180 ' + (480 + roadShift * 0.3) + ',180 ' + (780 + roadShift) + ',340 ' + (20 + roadShift) + ',340" fill="' + roadColor + '"/>';
+      html += '<line x1="' + (400 + roadShift * 0.3) + '" y1="180" x2="' + (400 + roadShift) + '" y2="340" stroke="#94a3b8" stroke-width="3" stroke-dasharray="18,18" stroke-dashoffset="' + (-state.roadOffset) + '"/>';
+      if (state.rain) html += '<ellipse cx="' + (400 + roadShift * 0.6) + '" cy="260" rx="180" ry="30" fill="#38bdf8" opacity="0.14"/>';
+      if (sirenRed) html += '<rect width="800" height="340" fill="#ef4444" opacity="0.15"/>';
+      if (sirenBlue) html += '<rect width="800" height="340" fill="#3b82f6" opacity="0.15"/>';
+
+      html += '<polygon points="730,0 800,0 800,340 690,340" fill="#0f172a"/>';
+      html += '<circle cx="725" cy="185" r="22" fill="#020617" stroke="#38bdf8" stroke-width="2"/>';
+      html += '<line x1="725" y1="185" x2="' + (725 + Math.cos(spAng) * 16) + '" y2="' + (185 + Math.sin(spAng) * 16) + '" stroke="#f97316" stroke-width="2"/>';
+      html += '<circle cx="718" cy="240" r="22" fill="#020617" stroke="#38bdf8" stroke-width="2"/>';
+      html += '<line x1="718" y1="240" x2="' + (718 + Math.cos(drAng) * 16) + '" y2="' + (240 + Math.sin(drAng) * 16) + '" stroke="#38bdf8" stroke-width="2"/>';
+
+      html += '<path d="M0,325 Q400,295 800,325 L800,600 L0,600 Z" fill="#111827" stroke="#1e293b" stroke-width="3"/>';
+      html += '<rect x="465" y="335" width="190" height="82" rx="14" fill="#020617" stroke="#334155" stroke-width="3"/>';
+      html += '<circle cx="525" cy="376" r="30" fill="none" stroke="#38bdf8" stroke-width="2"/>';
+      html += '<text x="525" y="381" fill="#f8fafc" font-size="14" font-weight="bold" text-anchor="middle">' + Math.round(state.speed) + '</text>';
+      html += '<circle cx="600" cy="376" r="30" fill="none" stroke="#f97316" stroke-width="2"/>';
+      html += '<text x="600" y="381" fill="#fbbf24" font-size="13" font-weight="bold" text-anchor="middle">' + Math.round(2 + (state.speed / 360) * 6) + 'k</text>';
+
+      html += '<rect x="260" y="360" width="140" height="240" rx="10" fill="#0b0f19" stroke="#1e293b"/>';
+      html += '<g transform="translate(365, 480) rotate(' + hbPull + ')"><rect x="-8" y="-75" width="16" height="85" rx="6" fill="#334155" stroke="#64748b"/><circle cx="0" cy="-75" r="7" fill="#dc2626"/></g>';
+
+      html += '<g transform="translate(560, 475) rotate(' + wheelRot + ')">';
+      html += '<circle cx="0" cy="0" r="105" fill="none" stroke="#090d16" stroke-width="18"/>';
+      html += '<circle cx="0" cy="0" r="105" fill="none" stroke="#334155" stroke-width="2"/>';
+      html += '<rect x="-10" y="-105" width="20" height="14" fill="#dc2626"/>';
+      html += '<line x1="-95" y1="0" x2="95" y2="0" stroke="#1e293b" stroke-width="14"/>';
+      html += '<line x1="0" y1="0" x2="0" y2="95" stroke="#1e293b" stroke-width="14"/>';
+      html += '<circle cx="0" cy="0" r="28" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/></g>';
+
+      if (state.rain) {
+        for (var r = 0; r < state.raindrops.length; r++) {
+          var d = state.raindrops[r];
+          html += '<line x1="' + d.x + '" y1="' + d.y + '" x2="' + (d.x - 4) + '" y2="' + (d.y + d.l) + '" stroke="#7dd3fc" stroke-width="1.5" opacity="0.45"/>';
+        }
+      }
+      interior.innerHTML = html;
+      return;
+    }
+
+    world.style.display = 'inline';
+    interior.style.display = 'none';
+
+    if (cam === 'Сбоку') {
+      var tilt = (state.driftAngle * 0.14) * (1 - state.suspension / 160);
+      var wheelRot = (state.wheelSpin * 18) % 360;
+      var sHtml = '<rect width="800" height="440" fill="#060913"/>';
+      sHtml += '<rect y="440" width="800" height="160" fill="' + roadColor + '"/>';
+      sHtml += '<line x1="0" y1="440" x2="800" y2="440" stroke="#38bdf8" stroke-width="2" opacity="0.5"/>';
+
+      if (state.poles) {
+        for (var p = 0; p < 5; p++) {
+          var px = ((p * 200 - state.roadOffset * 2) % 1000 + 1000) % 1000 - 100;
+          sHtml += '<rect x="' + px + '" y="220" width="6" height="220" fill="#334155"/>';
+          sHtml += '<ellipse cx="' + (px + 3) + '" cy="222" rx="14" ry="5" fill="#fef08a" filter="url(#glow)"/>';
+          sHtml += '<polygon points="' + (px - 50) + ',440 ' + (px + 56) + ',440 ' + (px + 10) + ',225 ' + (px - 4) + ',225" fill="#fef08a" opacity="0.09"/>';
+        }
+      }
+      for (var m = 0; m < 7; m++) {
+        var mx = ((m * 140 - state.roadOffset * 3) % 980 + 980) % 980 - 70;
+        sHtml += '<rect x="' + mx + '" y="510" width="65" height="6" fill="#94a3b8" opacity="0.6"/>';
+      }
+      for (var pt = 0; pt < state.particles.length; pt++) {
+        var part = state.particles[pt];
+        sHtml += '<circle cx="' + (260 - (445 - part.y) * 1.5) + '" cy="465" r="' + (part.r * 1.3) + '" fill="#cbd5e1" opacity="' + (part.a * 0.6) + '"/>';
+      }
+
+      sHtml += '<g transform="translate(410, 445) rotate(' + tilt + ')">';
+      if (state.neonColor !== 'none') {
+        sHtml += '<ellipse cx="0" cy="18" rx="135" ry="10" fill="' + state.neonColor + '" filter="url(#glow)" opacity="0.85"/>';
+      }
+      sHtml += '<polygon points="135,-12 390,-45 390,35 135,5" fill="url(#headlight)"/>';
+      if (state.backfire > 0) {
+        sHtml += '<polygon points="-140,8 -195,-6 -182,8 -202,16 -140,14" fill="#f97316" filter="url(#glow)"/>';
+      }
+      sHtml += '<path d="M-142,10 L-138,-22 L-82,-26 L-38,-56 L48,-56 L92,-24 L142,-16 L145,10 Z" fill="' + state.bodyColor + '" stroke="#0f172a" stroke-width="2"/>';
+      sHtml += '<path d="M-74,-25 L-35,-51 L43,-51 L82,-24 Z" fill="#090d16" stroke="#334155" stroke-width="1.5"/>';
+      sHtml += '<line x1="4" y1="-51" x2="4" y2="-24" stroke="#0f172a" stroke-width="4"/>';
+      sHtml += '<path d="M-136,-22 L-144,-38 L-124,-38 L-122,-22 Z" fill="' + state.bodyColor + '" stroke="#0f172a"/>';
+      sHtml += '<rect x="-142" y="-18" width="8" height="11" fill="#ef4444" filter="url(#glow)"/>';
+      sHtml += '<rect x="135" y="-14" width="10" height="9" fill="#e0f2fe" filter="url(#glow)"/>';
+
+      var wxs = [-88, 92];
+      for (var w = 0; w < wxs.length; w++) {
+        sHtml += '<g transform="translate(' + wxs[w] + ', 12) rotate(' + wheelRot + ')">';
+        sHtml += '<circle r="24" fill="#090d16" stroke="#1e293b" stroke-width="3"/>';
+        sHtml += '<circle r="15" fill="#cbd5e1"/>';
+        sHtml += '<line x1="-15" y1="0" x2="15" y2="0" stroke="#334155" stroke-width="3"/>';
+        sHtml += '<line x1="0" y1="-15" x2="0" y2="15" stroke="#334155" stroke-width="3"/></g>';
+      }
+      sHtml += '</g>';
+
+      if (state.police) {
+        sHtml += '<g transform="translate(115, 452)"><rect x="-90" y="-26" width="180" height="32" rx="6" fill="#f8fafc"/><rect x="-90" y="-12" width="180" height="18" fill="#0f172a"/><rect x="-12" y="-34" width="24" height="8" fill="' + (sirenRed ? '#ef4444' : '#3b82f6') + '" filter="url(#glow)"/></g>';
+      }
+      if (state.rain) {
+        for (var r2 = 0; r2 < state.raindrops.length; r2++) {
+          var d2 = state.raindrops[r2];
+          sHtml += '<line x1="' + d2.x + '" y1="' + d2.y + '" x2="' + (d2.x - 5) + '" y2="' + (d2.y + d2.l) + '" stroke="#7dd3fc" stroke-width="1.5" opacity="0.45"/>';
+        }
+      }
+      world.innerHTML = sHtml;
+      return;
+    }
+
+    var isChase = cam === 'Сзади';
+    var scaleY = isChase ? 0.72 : 1.0;
+    var carAngle = state.heading + state.driftAngle;
+
+    var tHtml = '<g transform="translate(0, ' + (isChase ? 110 : 0) + ') scale(1, ' + scaleY + ')">';
+    tHtml += '<rect x="' + (400 - roadHalf) + '" y="-50" width="' + (roadHalf * 2) + '" height="750" fill="' + roadColor + '"/>';
+    tHtml += '<line x1="' + (400 - roadHalf) + '" y1="-50" x2="' + (400 - roadHalf) + '" y2="750" stroke="#f8fafc" stroke-width="4"/>';
+    tHtml += '<line x1="' + (400 + roadHalf) + '" y1="-50" x2="' + (400 + roadHalf) + '" y2="750" stroke="#f8fafc" stroke-width="4"/>';
+
+    var laneOffsets = [-roadHalf / 2, 0, roadHalf / 2];
+    for (var l = 0; l < laneOffsets.length; l++) {
+      tHtml += '<line x1="' + (400 + laneOffsets[l]) + '" y1="-60" x2="' + (400 + laneOffsets[l]) + '" y2="750" stroke="#94a3b8" stroke-width="2" stroke-dasharray="26,26" stroke-dashoffset="' + (-state.roadOffset) + '"/>';
+    }
+
+    if (state.rain) {
+      tHtml += '<ellipse cx="' + (400 + state.x) + '" cy="340" rx="55" ry="120" fill="#38bdf8" opacity="0.14"/>';
+    }
+    for (var pd = 0; pd < state.puddles.length; pd++) {
+      var pud = state.puddles[pd];
+      tHtml += '<ellipse cx="' + (400 + pud.x) + '" cy="' + pud.y + '" rx="' + pud.r + '" ry="' + (pud.r * 0.7) + '" fill="#020617" opacity="0.85"/>';
+    }
+
+    if (state.poles) {
+      for (var pl = 0; pl < 7; pl++) {
+        var py = ((pl * 110 + state.roadOffset * 1.8) % 770) - 60;
+        var lop = state.rain ? 0.16 : 0.09;
+        tHtml += '<circle cx="' + (400 - roadHalf - 14) + '" cy="' + py + '" r="6" fill="#64748b"/>';
+        tHtml += '<circle cx="' + (400 - roadHalf + 18) + '" cy="' + py + '" r="42" fill="#fef08a" opacity="' + lop + '"/>';
+        tHtml += '<circle cx="' + (400 + roadHalf + 14) + '" cy="' + py + '" r="6" fill="#64748b"/>';
+        tHtml += '<circle cx="' + (400 + roadHalf - 18) + '" cy="' + py + '" r="42" fill="#fef08a" opacity="' + lop + '"/>';
+      }
+    }
+
+    for (var tc = 0; tc < state.traffic.length; tc++) {
+      var c = state.traffic[tc];
+      tHtml += '<g transform="translate(' + (400 + c.x) + ', ' + c.y + ')">';
+      tHtml += '<rect x="-17" y="-34" width="34" height="68" rx="7" fill="' + c.color + '" stroke="#0f172a" stroke-width="2"/>';
+      tHtml += '<rect x="-13" y="-16" width="26" height="34" rx="4" fill="#090d16"/>';
+      tHtml += '<rect x="-14" y="30" width="8" height="4" fill="#ef4444" filter="url(#glow)"/>';
+      tHtml += '<rect x="6" y="30" width="8" height="4" fill="#ef4444" filter="url(#glow)"/></g>';
+    }
+
+    for (var sm = 0; sm < state.particles.length; sm++) {
+      var sp = state.particles[sm];
+      tHtml += '<circle cx="' + sp.x + '" cy="' + sp.y + '" r="' + sp.r + '" fill="#e2e8f0" opacity="' + sp.a + '"/>';
+    }
+
+    // Player Toyota Mark II JZX100
+    tHtml += '<g transform="translate(' + (400 + state.x) + ', 420) rotate(' + carAngle + ')">';
+    if (state.neonColor !== 'none') {
+      tHtml += '<rect x="-24" y="-46" width="48" height="92" rx="12" fill="' + state.neonColor + '" filter="url(#glow)" opacity="0.75"/>';
+    }
+    tHtml += '<polygon points="-14,-44 -52,-210 -6,-210" fill="url(#headlight)"/>';
+    tHtml += '<polygon points="14,-44 6,-210 52,-210" fill="url(#headlight)"/>';
+    var stAngle = state.steer * state.maxLock * 0.65;
+    tHtml += '<rect x="-21" y="-32" width="5" height="14" rx="2" fill="#090d16" transform="rotate(' + stAngle + ', -18, -25)"/>';
+    tHtml += '<rect x="16" y="-32" width="5" height="14" rx="2" fill="#090d16" transform="rotate(' + stAngle + ', 18, -25)"/>';
+    tHtml += '<rect x="-19" y="-44" width="38" height="88" rx="8" fill="' + state.bodyColor + '" stroke="#0f172a" stroke-width="2"/>';
+    tHtml += '<line x1="-9" y1="-42" x2="-7" y2="-18" stroke="#94a3b8" stroke-width="1"/>';
+    tHtml += '<line x1="9" y1="-42" x2="7" y2="-18" stroke="#94a3b8" stroke-width="1"/>';
+    tHtml += '<rect x="-15" y="-17" width="30" height="42" rx="5" fill="#090d16"/>';
+    tHtml += '<rect x="-13" y="-6" width="26" height="20" rx="3" fill="' + state.bodyColor + '"/>';
+    tHtml += '<rect x="-20" y="38" width="40" height="5" rx="2" fill="' + state.bodyColor + '" stroke="#0f172a" stroke-width="1.5"/>';
+    tHtml += '<rect x="-16" y="-44" width="9" height="4" fill="#e0f2fe" filter="url(#glow)"/>';
+    tHtml += '<rect x="7" y="-44" width="9" height="4" fill="#e0f2fe" filter="url(#glow)"/>';
+    tHtml += '<rect x="-16" y="41" width="11" height="4" fill="#ef4444" filter="url(#glow)"/>';
+    tHtml += '<rect x="5" y="41" width="11" height="4" fill="#ef4444" filter="url(#glow)"/>';
+    if (state.backfire > 0) {
+      tHtml += '<polygon points="8,44 3,66 11,58 16,68 14,44" fill="#f97316" filter="url(#glow)"/>';
+    }
+    if (state.crashed) {
+      tHtml += '<circle cx="0" cy="-15" r="34" fill="url(#fireGrad)" filter="url(#glow)"/>';
+    }
+    tHtml += '</g>';
+
+    if (state.police) {
+      tHtml += '<g transform="translate(' + (400 + state.copX) + ', ' + state.copY + ')">';
+      tHtml += '<rect x="-18" y="-40" width="36" height="80" rx="7" fill="#0f172a" stroke="#f8fafc" stroke-width="2"/>';
+      tHtml += '<rect x="-16" y="-15" width="32" height="34" fill="#f8fafc"/>';
+      tHtml += '<rect x="-14" y="-4" width="13" height="6" fill="' + (sirenRed ? '#ef4444' : '#1e293b') + '" filter="url(#glow)"/>';
+      tHtml += '<rect x="1" y="-4" width="13" height="6" fill="' + (sirenBlue ? '#3b82f6' : '#1e293b') + '" filter="url(#glow)"/></g>';
+    }
+
+    for (var sk = 0; sk < state.sparks.length; sk++) {
+      var spk = state.sparks[sk];
+      tHtml += '<circle cx="' + spk.x + '" cy="' + spk.y + '" r="3" fill="#fef08a" opacity="' + spk.life + '"/>';
+    }
+
+    tHtml += '</g>';
+
+    if (state.rain) {
+      for (var r3 = 0; r3 < state.raindrops.length; r3++) {
+        var d3 = state.raindrops[r3];
+        tHtml += '<line x1="' + d3.x + '" y1="' + d3.y + '" x2="' + (d3.x - 3) + '" y2="' + (d3.y + d3.l) + '" stroke="#7dd3fc" stroke-width="1.5" opacity="0.45"/>';
+      }
+    }
+
+    world.innerHTML = tHtml;
+  }
+
+  var last = performance.now();
+  function loop(now) {
+    var dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (state.rain) {
+      for (var i = 0; i < state.raindrops.length; i++) {
+        state.raindrops[i].y = (state.raindrops[i].y + 520 * dt) % 600;
+        state.raindrops[i].x = (state.raindrops[i].x - 90 * dt + 800) % 800;
+      }
+    }
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
